@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simple Invoice</title>
+<style>
+  body { font-family: Arial, sans-serif; background: #f2f4f7; color: #1d2433; margin: 0; padding: 16px; }
+  main { max-width: 640px; margin: auto; background: #fff; padding: 20px; border-radius: 10px; }
+  label { display: block; font-size: 13px; color: #555; margin-top: 10px; }
+  input { width: 100%; box-sizing: border-box; padding: 8px; font-size: 16px; border: 1px solid #ccd; border-radius: 6px; }
+  .item { display: grid; grid-template-columns: 1fr 60px 90px 36px; gap: 6px; margin-top: 6px; }
+  button { padding: 10px 14px; border: 0; border-radius: 6px; background: #1a8f4c; color: #fff; font-size: 15px; cursor: pointer; margin-top: 12px; }
+  .item button { margin: 0; padding: 0; background: #888; }
+  .totals { text-align: right; margin-top: 16px; line-height: 1.8; }
+  .totals strong { font-size: 20px; }
+  textarea, select { width: 100%; box-sizing: border-box; padding: 8px; font: 16px Arial, sans-serif; border: 1px solid #ccd; border-radius: 6px; background: #fff; }
+  h2 { font-size: 16px; margin: 22px 0 0; }
+  #logoView { max-height: 80px; max-width: 200px; display: block; margin-bottom: 8px; }
+  [hidden] { display: none !important; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .saved { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+  .saved span { flex: 1; }
+  .saved button { margin: 0; }
+  .grey { background: #777; }
+  @media print {
+    .screen, .empty { display: none !important; }
+    textarea { border: 0; padding: 2px 0; resize: none; }
+    body { background: #fff; padding: 0; }
+    button { display: none; }
+    input { border: 0; padding: 2px 0; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <img id="logoView" alt="Business logo" hidden>
+  <h1>Invoice</h1>
+  <div class="screen">
+    <label>Logo (optional) <input id="logo" type="file" accept="image/*"></label>
+    <button id="removeLogo" class="grey">Remove logo</button>
+  </div>
+
+  <h2>From</h2>
+  <label>Your business name <input id="business"></label>
+  <label>Your address <textarea id="address" rows="2"></textarea></label>
+  <label>Your GST number <input id="gst"></label>
+
+  <h2>Bill to</h2>
+  <label class="screen">Saved customers <select id="customerList"></select></label>
+  <label>Customer name <input id="customer"></label>
+  <label>Customer address <textarea id="customerAddress" rows="2"></textarea></label>
+  <label>Customer GST number <input id="customerGst"></label>
+  <div class="row screen">
+    <button id="saveCustomer">Save customer</button>
+    <button id="deleteCustomer" class="grey">Delete customer</button>
+  </div>
+
+  <h2>Details</h2>
+  <label>Invoice number <input id="number" value="INV-001"></label>
+  <label>Date <input id="date" type="date"></label>
+
+  <label>Items (description, quantity, price in ₹)</label>
+  <div id="items"></div>
+  <button id="add">+ Add item</button>
+
+  <label>Tax % <input id="tax" type="number" min="0" value="0"></label>
+
+  <div class="totals">
+    <div>Subtotal: <span id="subtotal"></span></div>
+    <div>Tax: <span id="taxAmount"></span></div>
+    <strong>Total: <span id="total"></span></strong>
+  </div>
+
+  <label>Notes <textarea id="notes" rows="3" placeholder="Payment details, thank you note..."></textarea></label>
+
+  <div class="row screen">
+    <button id="save">Save invoice</button>
+    <button id="print">Print / Save as PDF</button>
+    <button id="new" class="grey">New invoice</button>
+  </div>
+  <p id="message" class="screen" role="status"></p>
+
+  <div class="screen">
+    <h2>Saved invoices</h2>
+    <div id="invoiceList"></div>
+  </div>
+</main>
+
+<script>
+  const $ = id => document.getElementById(id);
+  const money = n => '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  // Work out the totals and show them
+  function calculate() {
+    let subtotal = 0;
+    document.querySelectorAll('.item').forEach(row => {
+      const [, qty, price] = row.querySelectorAll('input');
+      subtotal += Math.max(0, Number(qty.value)) * Math.max(0, Number(price.value));
+    });
+    const tax = subtotal * Math.max(0, Number($('tax').value)) / 100;
+    $('subtotal').textContent = money(subtotal);
+    $('taxAmount').textContent = money(tax);
+    $('total').textContent = money(subtotal + tax);
+  }
+
+  // Add one new item line
+  function addItem() {
+    const row = document.createElement('div');
+    row.className = 'item';
+    row.innerHTML = '<input placeholder="Item"><input type="number" min="0" value="1" aria-label="Quantity">' +
+      '<input type="number" min="0" placeholder="Price"><button aria-label="Remove">×</button>';
+    row.querySelector('button').onclick = () => { row.remove(); calculate(); };
+    $('items').appendChild(row);
+    calculate();
+  }
+
+  $('add').onclick = addItem;
+  $('print').onclick = () => window.print();
+  document.addEventListener('input', calculate);
+
+  // ---- Saving (stays in this browser only) ----
+  const load = (key, fallback) => {
+    try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+  };
+  const store = (key, value) => {
+    try { localStorage.setItem(key, JSON.stringify(value)); return true; }
+    catch { say('Could not save. Browser storage may be full or blocked.'); return false; }
+  };
+  const say = text => { $('message').textContent = text; };
+  const businessFields = ['business', 'address', 'gst'];
+  const customerFields = ['customer', 'customerAddress', 'customerGst'];
+  const invoiceFields = [...businessFields, ...customerFields, 'number', 'date', 'tax', 'notes'];
+  const read = ids => Object.fromEntries(ids.map(id => [id, $(id).value]));
+  const fill = (ids, data) => ids.forEach(id => { $(id).value = data[id] ?? ''; });
+
+  function showLogo() {
+    const logo = load('logo', '');
+    $('logoView').hidden = !logo;
+    $('removeLogo').hidden = !logo;
+    if (logo) $('logoView').src = logo; else $('logoView').removeAttribute('src');
+  }
+
+  // Shrink the picture so that it fits in browser storage
+  $('logo').onchange = () => {
+    const file = $('logo').files[0];
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 400 / img.width, 200 / img.height);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      if (store('logo', canvas.toDataURL('image/png'))) showLogo();
+      URL.revokeObjectURL(url);
+    };
+    img.onerror = () => say('That file is not a picture this browser can read.');
+    img.src = url;
+  };
+  $('removeLogo').onclick = () => { store('logo', ''); $('logo').value = ''; showLogo(); };
+
+  function showCustomers() {
+    const list = $('customerList');
+    list.replaceChildren(new Option('Choose a saved customer', ''));
+    load('customers', []).forEach(c => list.add(new Option(c.customer, c.customer)));
+    list.value = $('customer').value;
+    if (list.selectedIndex < 0) list.value = '';
+  }
+  $('customerList').onchange = () => {
+    const found = load('customers', []).find(c => c.customer === $('customerList').value);
+    if (found) fill(customerFields, found);
+    markEmpty();
+  };
+  $('saveCustomer').onclick = () => {
+    const data = read(customerFields);
+    if (!data.customer.trim()) return say('Enter a customer name first.');
+    const others = load('customers', []).filter(c => c.customer !== data.customer);
+    if (store('customers', [...others, data])) { showCustomers(); say('Customer saved.'); }
+  };
+  $('deleteCustomer').onclick = () => {
+    const name = $('customerList').value;
+    if (!name) return say('Choose a saved customer to delete.');
+    if (!confirm('Delete ' + name + '?')) return;
+    store('customers', load('customers', []).filter(c => c.customer !== name));
+    fill(customerFields, {}); showCustomers(); markEmpty(); say('Customer deleted.');
+  };
+
+  function setItems(items) {
+    $('items').replaceChildren();
+    items.forEach(values => {
+      addItem();
+      const inputs = $('items').lastElementChild.querySelectorAll('input');
+      values.forEach((v, i) => { inputs[i].value = v; });
+    });
+    calculate();
+  }
+
+  function showInvoices() {
+    const box = $('invoiceList');
+    box.replaceChildren();
+    const invoices = load('invoices', []);
+    if (!invoices.length) box.textContent = 'No saved invoices yet.';
+    invoices.forEach(inv => {
+      const row = document.createElement('div');
+      row.className = 'saved';
+      const label = document.createElement('span');
+      label.textContent = [inv.number, inv.customer, inv.total].filter(Boolean).join(' | ');
+      const open = document.createElement('button');
+      open.textContent = 'Open';
+      open.onclick = () => { fill(invoiceFields, inv); setItems(inv.items); showCustomers(); markEmpty(); say('Opened ' + inv.number); window.scrollTo(0, 0); };
+      const del = document.createElement('button');
+      del.textContent = 'Delete';
+      del.className = 'grey';
+      del.onclick = () => {
+        if (!confirm('Delete invoice ' + inv.number + '?')) return;
+        store('invoices', load('invoices', []).filter(x => x.number !== inv.number));
+        showInvoices();
+      };
+      row.append(label, open, del);
+      box.appendChild(row);
+    });
+  }
+
+  $('save').onclick = () => {
+    const data = read(invoiceFields);
+    if (!data.number.trim()) return say('Enter an invoice number first.');
+    data.items = [...document.querySelectorAll('.item')].map(row => [...row.querySelectorAll('input')].map(i => i.value));
+    data.total = $('total').textContent;
+    const invoices = load('invoices', []);
+    const at = invoices.findIndex(x => x.number === data.number);
+    if (at >= 0 && !confirm('Invoice ' + data.number + ' already exists. Replace it?')) return;
+    if (at >= 0) invoices[at] = data; else invoices.unshift(data);
+    if (store('invoices', invoices)) { showInvoices(); say('Invoice saved.'); }
+  };
+
+  // Next number after the highest saved one
+  function nextNumber() {
+    const used = load('invoices', []).map(x => Number((x.number.match(/\d+$/) || [0])[0]));
+    return 'INV-' + String(Math.max(0, ...used) + 1).padStart(3, '0');
+  }
+
+  function newInvoice() {
+    fill([...customerFields, 'notes'], {});
+    $('number').value = nextNumber();
+    $('date').valueAsDate = new Date();
+    $('tax').value = 0;
+    setItems([['', '1', '']]);
+    $('customerList').value = '';
+    markEmpty();
+    say('');
+  }
+  $('new').onclick = newInvoice;
+
+  // Empty boxes are left out of the printed invoice
+  function markEmpty() {
+    ['address', 'gst', 'customerAddress', 'customerGst', 'notes'].forEach(id =>
+      $(id).parentElement.classList.toggle('empty', !$(id).value.trim()));
+  }
+
+  // Business details are remembered as you type
+  businessFields.forEach(id => $(id).addEventListener('input', () => store('businessDetails', read(businessFields))));
+  document.addEventListener('input', markEmpty);
+
+  fill(businessFields, load('businessDetails', {}));
+  showLogo();
+  showCustomers();
+  showInvoices();
+  newInvoice();
+</script>
+</body>
+</html>
